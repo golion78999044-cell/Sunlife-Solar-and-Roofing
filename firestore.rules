@@ -1,0 +1,169 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared hardened primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true && request.auth.token.email == 'golion78999044@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidEmail(val) {
+      return val is string && val.size() >= 5 && val.size() <= 120 && val.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function isValidPhone(val) {
+      return val is string && val.size() >= 7 && val.size() <= 25 && val.matches('^[0-9()+\\-.\\s]{7,25}$');
+    }
+
+    function isValidZip(val) {
+      return val is string && val.size() >= 5 && val.size() <= 10 && val.matches('^[0-9]{5}(-[0-9]{4})?$');
+    }
+
+    function isValidDateStr(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidNumber(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    // Validation blueprint: SolarQuote (mirrors firebase-blueprint.json verbatim)
+    function isValidSolarQuote(data) {
+      return data.keys().hasAll([
+        'fullName', 'phone', 'email', 'streetAddress', 'zipCode',
+        'homeType', 'roofStyle', 'scope', 'homeSqFt', 'monthlyBill',
+        'includeBattery', 'estimatedSystemKw', 'grossInvestment',
+        'bundleDiscount', 'federalTaxCredit', 'netInvestment',
+        'estimatedMonthlyPayment', 'estimated25YrSavings',
+        'annualOffsetPercent', 'status', 'createdAt'
+      ]) && data.keys().hasOnly([
+        'fullName', 'phone', 'email', 'streetAddress', 'zipCode',
+        'homeType', 'roofStyle', 'scope', 'homeSqFt', 'monthlyBill',
+        'includeBattery', 'estimatedSystemKw', 'grossInvestment',
+        'bundleDiscount', 'federalTaxCredit', 'netInvestment',
+        'estimatedMonthlyPayment', 'estimated25YrSavings',
+        'annualOffsetPercent', 'status', 'createdAt'
+      ])
+      && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+      && isValidPhone(data.phone)
+      && isValidEmail(data.email)
+      && data.streetAddress is string && data.streetAddress.size() >= 4 && data.streetAddress.size() <= 160
+      && isValidZip(data.zipCode)
+      && data.homeType in ['single_family', 'townhome_hoa', 'commercial']
+      && data.roofStyle in ['tile', 'shingle', 'flat']
+      && data.scope in ['solar_battery', 'roof_only', 'bundle']
+      && isValidNumber(data.homeSqFt, 1000, 10000)
+      && isValidNumber(data.monthlyBill, 50, 2500)
+      && data.includeBattery is bool
+      && isValidNumber(data.estimatedSystemKw, 0, 100)
+      && isValidNumber(data.grossInvestment, 1000, 500000)
+      && isValidNumber(data.bundleDiscount, 0, 100000)
+      && isValidNumber(data.federalTaxCredit, 0, 150000)
+      && isValidNumber(data.netInvestment, 0, 500000)
+      && isValidNumber(data.estimatedMonthlyPayment, 0, 10000)
+      && isValidNumber(data.estimated25YrSavings, 0, 1000000)
+      && isValidNumber(data.annualOffsetPercent, 0, 100)
+      && data.status in ['new', 'contacted', 'scheduled']
+      && data.createdAt is timestamp;
+    }
+
+    // Validation blueprint: AuditBooking (mirrors firebase-blueprint.json verbatim)
+    function isValidAuditBooking(data) {
+      return data.keys().hasAll([
+        'fullName', 'phone', 'email', 'streetAddress', 'zipCode',
+        'projectType', 'preferredDate', 'timeSlot', 'notes',
+        'status', 'createdAt'
+      ]) && data.keys().hasOnly([
+        'fullName', 'phone', 'email', 'streetAddress', 'zipCode',
+        'projectType', 'preferredDate', 'timeSlot', 'notes',
+        'status', 'createdAt'
+      ])
+      && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+      && isValidPhone(data.phone)
+      && isValidEmail(data.email)
+      && data.streetAddress is string && data.streetAddress.size() >= 4 && data.streetAddress.size() <= 160
+      && isValidZip(data.zipCode)
+      && data.projectType in ['solar_battery', 'roof_replacement', 'solar_roof_bundle', 'cool_roof_restoration']
+      && isValidDateStr(data.preferredDate)
+      && data.timeSlot in [
+        '7:00 AM - 9:00 AM',
+        '9:00 AM - 11:00 AM',
+        '11:00 AM - 1:00 PM',
+        '1:30 PM - 3:30 PM',
+        '3:30 PM - 5:30 PM'
+      ]
+      && data.notes is string && data.notes.size() <= 500
+      && data.status in ['requested', 'confirmed', 'completed']
+      && data.createdAt is timestamp;
+    }
+
+    // Solar quotes: public write-only submission; admin-only PII read/update/delete
+    match /solar_quotes/{quoteId} {
+      allow create: if isValidId(quoteId)
+        && isValidSolarQuote(incoming())
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time;
+
+      allow get: if isValidId(quoteId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(quoteId)
+        && isValidSolarQuote(incoming())
+        && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if isValidId(quoteId) && isAdmin();
+    }
+
+    // Audit bookings: public write-only submission; admin-only PII read/update/delete
+    match /audit_bookings/{bookingId} {
+      allow create: if isValidId(bookingId)
+        && isValidAuditBooking(incoming())
+        && incoming().status == 'requested'
+        && incoming().createdAt == request.time;
+
+      allow get: if isValidId(bookingId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(bookingId)
+        && isValidAuditBooking(incoming())
+        && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if isValidId(bookingId) && isAdmin();
+    }
+
+    // Admin directory: read-only for the authenticated user checking own status
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && isSignedIn() && request.auth.uid == adminUid;
+      allow list, create, update, delete: if false;
+    }
+  }
+}

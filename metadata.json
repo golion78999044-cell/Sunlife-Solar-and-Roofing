@@ -1,0 +1,6 @@
+{
+  "name": "Sunlife Solar and Roofing",
+  "description": "Irvine's 4.9-star rated California NEM 3.0 solar energy, home battery storage, and Class-A architectural roofing contractor serving Orange County.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
